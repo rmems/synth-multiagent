@@ -69,13 +69,14 @@ mod tests {
     }
 
     #[test]
-    fn missing_review_or_both_revisions_are_uncertain() {
-        for (reviewed_revision, final_revision) in [(None, Some(1)), (None, None)] {
+    fn missing_either_revision_is_uncertain() {
+        for (reviewed_revision, final_revision) in [(None, Some(1)), (None, None), (Some(1), None)]
+        {
             assert_eq!(
                 validate(&Handoff {
                     document: "draft",
                     reviewed_revision,
-                    final_revision
+                    final_revision,
                 }),
                 Outcome::Uncertain
             );
