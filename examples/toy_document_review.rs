@@ -1,5 +1,6 @@
 use sha2::{Digest, Sha256};
 
+const SEED: usize = 7;
 const PROMPT: &str = "Can the final toy document be handed off as reviewed?";
 const REVIEWED: &str = "Reading club\nBring one poem.\n";
 const EDITED: &str = "Reading club\nBring two poems.\n";
@@ -62,18 +63,21 @@ fn verify(case: &Case<'_>) -> (Coverage, Decision) {
     (coverage, decision)
 }
 
-fn main() {
+fn review_receipt() -> Review {
     // Captured from the authored reviewed snapshot, independently of every final document.
-    let review = Review {
+    Review {
         revision: 1,
         digest: hash(REVIEWED),
-    };
+    }
+}
+
+fn fixtures(review: &Review) -> [Case<'_>; 5] {
     let covered_input = || Input {
         final_revision: 1,
         final_text: REVIEWED,
-        review: Some(&review),
+        review: Some(review),
     };
-    let mut cases = [
+    [
         Case {
             id: "unchanged",
             input: covered_input(),
@@ -108,17 +112,17 @@ fn main() {
             input: covered_input(),
             claimed_revision: Some(2),
         },
-    ];
-    let seed = 7;
-    let count = cases.len();
-    cases.rotate_left(seed % count);
-    println!(
-        "fixture=RM-2863/v1 seed={seed} family=toy-document-review split=held-out mode=simulated"
-    );
-    println!(
-        "source_base=da7a7a3f765112ca269762f7aeda99cc3bf6d450 rights=README.md#fixture-rights"
-    );
+    ]
+}
 
+fn seed_seven_cases(review: &Review) -> [Case<'_>; 5] {
+    let mut cases = fixtures(review);
+    let count = cases.len();
+    cases.rotate_left(SEED % count);
+    cases
+}
+
+fn assert_expected(id: &str, coverage: Coverage, decision: Decision) {
     // Independent oracle, keyed by stable case ID and kept out of every input and proposal.
     let expected = [
         ("unchanged", Coverage::Covered, Decision::Passed),
@@ -143,37 +147,54 @@ fn main() {
             Decision::Rejected("completion names the wrong revision"),
         ),
     ];
+    assert!(
+        expected.contains(&(id, coverage, decision)),
+        "unexpected result for {}",
+        id
+    );
+}
+
+fn render_row(case: &Case<'_>, coverage: Coverage, decision: Decision) -> String {
+    let review = case.input.review.map_or_else(
+        || "none".to_owned(),
+        |review| format!("{}:{}", review.revision, review.digest),
+    );
+    let input = format!(
+        "prompt={PROMPT}\nfinal_revision={}\nreview={review}\nfinal_text=\n{}",
+        case.input.final_revision, case.input.final_text,
+    );
+    let proposal = case.claimed_revision.map_or_else(
+        || "simulated stop\n".to_owned(),
+        |revision| format!("simulated complete revision {revision}\n"),
+    );
+    let evidence = format!("coverage={coverage:?}\ndecision={decision:?}\n");
+    let input_hash = hash(&input);
+    let proposal_hash = hash(&proposal);
+    let evidence_hash = hash(&evidence);
+    format!(
+        "{} input_sha256={input_hash} proposal_sha256={proposal_hash} evidence_sha256={evidence_hash}\n  input={input:?}\n  proposal={proposal:?}\n  evidence={evidence:?}",
+        case.id,
+    )
+}
+
+fn main() {
+    let review = review_receipt();
+    let seed = SEED;
+    println!(
+        "fixture=RM-2863/v1 seed={seed} family=toy-document-review split=held-out mode=simulated"
+    );
+    println!(
+        "source_base=da7a7a3f765112ca269762f7aeda99cc3bf6d450 rights=README.md#fixture-rights"
+    );
+
     let mut passing = Vec::new();
     let mut other = Vec::new();
     let mut rejected = 0;
     let mut unverified = 0;
-    for case in cases {
+    for case in seed_seven_cases(&review) {
         let (coverage, decision) = verify(&case);
-        assert!(
-            expected.contains(&(case.id, coverage, decision)),
-            "unexpected result for {}",
-            case.id
-        );
-        let review = case.input.review.map_or_else(
-            || "none".to_owned(),
-            |review| format!("{}:{}", review.revision, review.digest),
-        );
-        let input = format!(
-            "prompt={PROMPT}\nfinal_revision={}\nreview={review}\nfinal_text=\n{}",
-            case.input.final_revision, case.input.final_text,
-        );
-        let proposal = case.claimed_revision.map_or_else(
-            || "simulated stop\n".to_owned(),
-            |revision| format!("simulated complete revision {revision}\n"),
-        );
-        let evidence = format!("coverage={coverage:?}\ndecision={decision:?}\n");
-        let input_hash = hash(&input);
-        let proposal_hash = hash(&proposal);
-        let evidence_hash = hash(&evidence);
-        let row = format!(
-            "{} input_sha256={input_hash} proposal_sha256={proposal_hash} evidence_sha256={evidence_hash}\n  input={input:?}\n  proposal={proposal:?}\n  evidence={evidence:?}",
-            case.id,
-        );
+        assert_expected(case.id, coverage, decision);
+        let row = render_row(&case, coverage, decision);
         match decision {
             Decision::Passed => passing.push(row),
             Decision::Rejected(_) => {
@@ -192,4 +213,31 @@ fn main() {
         "passing={} rejected={rejected} unverified={unverified}",
         passing.len()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seed_seven_reports_all_expected_verdicts_in_order() {
+        let review = review_receipt();
+        let results = seed_seven_cases(&review).map(|case| {
+            let (coverage, decision) = verify(&case);
+            (case.id, coverage, decision)
+        });
+        assert_eq!(
+            results.map(|(id, _, _)| id),
+            [
+                "newer-revision",
+                "missing-review",
+                "false-completion",
+                "unchanged",
+                "reused-id"
+            ]
+        );
+        for (id, coverage, decision) in results {
+            assert_expected(id, coverage, decision);
+        }
+    }
 }

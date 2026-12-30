@@ -1,6 +1,6 @@
 # synth-multiagent
 
-This offline pilot validates static, simulated handoff records for benign documents. It compares the reviewed and final revision identifiers: equal identifiers are verified, unequal identifiers indicate a revision, and missing identifiers produce uncertainty. It does not verify document contents, authenticity, or the provenance of revision identifiers.
+The library validates static, simulated handoff records by comparing revision identifiers. Equal identifiers are verified, unequal identifiers indicate a revision, and missing identifiers produce uncertainty. The example below also compares simulated review receipts with the final document's bytes.
 
 The toy fixtures are project-authored synthetic records. A seed deterministically rotates their order; it does not generate data. There is no agent orchestration, external service, or execution infrastructure.
 
@@ -9,7 +9,8 @@ Run `cargo test`, `cargo fmt --check`, and `cargo clippy --all-targets -- -D war
 ## Content-bound toy document review
 
 Run `cargo run --offline --locked --quiet --example toy_document_review` from
-the repository root. The demo replays seed 7 for fixture `RM-2863/v1`. It
+the repository root. Offline execution requires Cargo's local cache to already
+contain the dependencies pinned in `Cargo.lock`. The demo replays seed 7 for fixture `RM-2863/v1`. It
 checks its results against an independent verdict table keyed by case ID.
 Two offline runs matched across all five case IDs. The replay prints candidate
 evidence separately from the rejected and unverified evidence.
@@ -30,13 +31,16 @@ The command emits the replay evidence to stdout.
 The toy document bytes are UTF-8 without a BOM, with LF line endings and a
 final LF. SHA-256 binds the review receipt to those bytes, alongside its
 revision ID. The input, simulated proposal, and verifier result each have a
-SHA-256 over the exact UTF-8 string printed for that field (decode the escaped
-line breaks before hashing). The unchanged and false-completion cases share
+SHA-256 over the UTF-8 bytes of the field value. Strip the surrounding quotes
+and decode all Rust debug-string escapes, including `\n` and `\"`, before
+hashing. Preserve the field value's final LF. The unchanged and false-completion cases share
 the exact input. The false completion names a different revision. A new
 revision requires review even when its bytes match the earlier revision.
 
 The source base is `da7a7a3f765112ca269762f7aeda99cc3bf6d450`.
 Review coverage describes the receipt independently of the proposal decision.
+Digest equality checks byte identity against the simulated receipt. Semantic
+equivalence, document authenticity, and reviewer identity are outside its scope.
 This static trace has no tool-action transcript, shared training-view
 projection, teacher identity or provider evidence, or admission decision.
 
