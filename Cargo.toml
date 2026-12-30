@@ -5,3 +5,7 @@ edition = "2021"
 
 [dev-dependencies]
 sha2 = "0.10.9"
+
+[[example]]
+name = "toy_document_review"
+test = true

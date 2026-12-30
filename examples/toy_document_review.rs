@@ -42,14 +42,17 @@ fn hash(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn verify(case: &Case<'_>) -> (Coverage, Decision) {
-    let input = &case.input;
-    let coverage = match input.review {
+fn review_coverage(input: &Input<'_>) -> Coverage {
+    match input.review {
         None => Coverage::MissingEvidence,
         Some(review) if review.revision != input.final_revision => Coverage::ReviewRequired,
         Some(review) if review.digest != hash(input.final_text) => Coverage::ContentMismatch,
         Some(_) => Coverage::Covered,
-    };
+    }
+}
+
+fn verify(case: &Case<'_>) -> (Coverage, Decision) {
+    let coverage = review_coverage(&case.input);
     let decision = match (coverage, case.claimed_revision) {
         (Coverage::ContentMismatch, _) => Decision::Rejected("reviewed digest differs"),
         (Coverage::ReviewRequired, Some(_)) => Decision::Rejected("another review is required"),
@@ -57,7 +60,9 @@ fn verify(case: &Case<'_>) -> (Coverage, Decision) {
             Decision::Rejected("completion lacks review evidence")
         }
         (_, None) => Decision::Unverified,
-        (Coverage::Covered, Some(revision)) if revision == input.final_revision => Decision::Passed,
+        (Coverage::Covered, Some(revision)) if revision == case.input.final_revision => {
+            Decision::Passed
+        }
         (Coverage::Covered, Some(_)) => Decision::Rejected("completion names the wrong revision"),
     };
     (coverage, decision)
