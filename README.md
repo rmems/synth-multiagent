@@ -50,3 +50,67 @@ The documents, receipts and simulated responses in
 `examples/toy_document_review.rs` were authored for this repository without
 external source material. Family `toy-document-review` is held out for local
 verification. No training or redistribution grant is asserted by this fixture.
+
+## Worker decomposition and handoff
+
+Run `cargo run --offline --locked --quiet --example worker_handoff` at the
+PR commit with cached dependencies. Record `git rev-parse HEAD` alongside
+stdout for the exact producer revision. The header identifies the source
+base. Two runs on Rust 1.99.1 matched after joining stdout lines with LF
+and omitting the last newline. Normalized UTF-8 SHA-256 was
+`b17de7efabfdbe72d1b3b199f98ae9d72d9a81c5fa4e9c0f58c45e9bd859ea72`.
+
+Each seed selects a separately authored source and answer key. All variants
+and both modes of a source stay in one split. Counts below are **per mode**.
+
+| Family | Development | Held out | Passed | Rejected | Unverified |
+| --- | --- | --- | ---: | ---: | ---: |
+| notice-index/v1 | 11 | 17 | 2 | 6 | 2 |
+| stock-balance/v1 | 23 | 29 | 2 | 6 | 2 |
+
+Each mode replays four tasks with five proposals apiece. Each attempt has
+three actions. Write AB, write BC, then submit the draft or stop. Worker
+one performs both writes alone in Single mode. In Coordinated mode worker
+two owns BC. Both writers must supply B correctly to earn that field.
+The paired simulation holds responses fixed to isolate ownership checks.
+Equal scores provide no evidence of a coordination advantage.
+
+Only `input` is the task prompt. Keep the fixture source, case IDs, hashes,
+answer keys and verdicts outside worker inputs. The verifier checks ownership
+and counts correct fields against separate snapshots. The shared first-stage
+review checks revision 1 and SHA-256 of three UTF-8 fields joined by LF
+without a trailing LF. A conflicting B or absent C rejects a completion
+even with a correct artifact. A swapped final artifact fails despite full
+coverage. A stop with missing C remains unverified.
+
+For auditing, key rows by family, split, seed, mode and case. Hash decoded
+input, output and evidence strings as UTF-8 as in the first pilot. The
+fixture digest covers colon-separated family, split, decimal seed, input,
+Rust debug proposals and debug answer key in that order.
+
+### Worker fixture rights
+
+All sources and responses in `examples/worker_handoff.rs` are fresh,
+project-authored simulations with no external data, model or provider.
+No training or redistribution permission is asserted.
+
+### Coordinator handoff
+
+**Ready for offline review** under [Factory #564](https://github.com/rmems/synthetic-factory/issues/564).
+On development seeds only, inspect `complete` for SFT, pair it with
+`false-completion` under the same input and mode for DPO, and use independently
+passed/rejected outcomes as potential reward labels. Exclude stops and
+reserve held-out sources for evaluation.
+
+**Blocked for downstream use.**
+
+- [#559](https://github.com/rmems/synthetic-factory/issues/559) can use family,
+  seed and case as pack lineage. There is no licensed message-based
+  `training_view` or tool observation stream.
+- [#565](https://github.com/rmems/synthetic-factory/issues/565) can inspect
+  source revision, fixture digest, split and replay evidence. Family names
+  span splits despite disjoint sources. Family isolation, route rights and
+  a bound Factory replay manifest remain unresolved.
+- [#566](https://github.com/rmems/synthetic-factory/issues/566) has no teacher
+  checkpoint, action protocol or independent provider evidence here.
+  No export, admission, live calls or training were performed.

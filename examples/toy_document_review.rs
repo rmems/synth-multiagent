@@ -1,20 +1,11 @@
-use sha2::{Digest, Sha256};
+#[path = "support/review.rs"]
+mod review;
+use review::{hash, review_coverage, Coverage, Input, Review};
 
 const SEED: usize = 7;
 const PROMPT: &str = "Can the final toy document be handed off as reviewed?";
 const REVIEWED: &str = "Reading club\nBring one poem.\n";
 const EDITED: &str = "Reading club\nBring two poems.\n";
-
-struct Review {
-    revision: u32,
-    digest: String,
-}
-
-struct Input<'a> {
-    final_revision: u32,
-    final_text: &'static str,
-    review: Option<&'a Review>,
-}
 
 struct Case<'a> {
     id: &'static str,
@@ -24,31 +15,10 @@ struct Case<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Coverage {
-    Covered,
-    ContentMismatch,
-    ReviewRequired,
-    MissingEvidence,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Decision {
     Passed,
     Rejected(&'static str),
     Unverified,
-}
-
-fn hash(bytes: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-fn review_coverage(input: &Input<'_>) -> Coverage {
-    match input.review {
-        None => Coverage::MissingEvidence,
-        Some(review) if review.revision != input.final_revision => Coverage::ReviewRequired,
-        Some(review) if review.digest != hash(input.final_text) => Coverage::ContentMismatch,
-        Some(_) => Coverage::Covered,
-    }
 }
 
 fn verify(case: &Case<'_>) -> (Coverage, Decision) {
@@ -245,4 +215,25 @@ mod tests {
             assert_expected(id, coverage, decision);
         }
     }
+}
+
+#[test]
+fn changed_revision_cannot_mask_changed_content() {
+    let review = review_receipt();
+    let case = Case {
+        id: "both-changed",
+        input: Input {
+            final_revision: 2,
+            final_text: EDITED,
+            review: Some(&review),
+        },
+        claimed_revision: Some(2),
+    };
+    assert_eq!(
+        verify(&case),
+        (
+            Coverage::ContentMismatch,
+            Decision::Rejected("reviewed digest differs")
+        )
+    );
 }
