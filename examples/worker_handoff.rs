@@ -4,6 +4,8 @@ use review::{hash, review_coverage, Coverage, Input, Review};
 
 use std::fmt::Write;
 
+const REVISION: u32 = 1;
+
 type Fields = [&'static str; 3];
 
 struct Task {
@@ -18,9 +20,7 @@ struct Task {
 
 impl Task {
     const fn new(
-        family: &'static str,
-        split: &'static str,
-        seed: u32,
+        (family, split, seed): (&'static str, &'static str, u32),
         prompt: &'static str,
         left: [&'static str; 2],
         right: [&'static str; 2],
@@ -40,33 +40,25 @@ const NOTICE: &str = "notice-index/v1";
 const STOCK: &str = "stock-balance/v1";
 const TASKS: [Task; 4] = [
     Task::new(
-        NOTICE,
-        "development",
-        11,
+        (NOTICE, "development", 11),
         "Extract event, room, weekday from: On Monday, Poetry meets in Cedar.",
         ["Poetry", "Cedar"],
         ["Cedar", "Monday"],
     ),
     Task::new(
-        NOTICE,
-        "held-out",
-        17,
+        (NOTICE, "held-out", 17),
         "Extract event, room, weekday from: Birch hosts Chess every Friday.",
         ["Chess", "Birch"],
         ["Birch", "Friday"],
     ),
     Task::new(
-        STOCK,
-        "development",
-        23,
+        (STOCK, "development", 23),
         "Return closing counts for pens, pads, clips in order. Opening 7,4,9. Changes +2,-3,+5.",
         ["9", "1"],
         ["1", "14"],
     ),
     Task::new(
-        STOCK,
-        "held-out",
-        29,
+        (STOCK, "held-out", 29),
         "Return closing counts for cups, bowls, plates in order. Opening 12,6,8. Changes -4,+7,-2.",
         ["8", "13"],
         ["13", "6"],
@@ -104,7 +96,7 @@ fn proposals(task: &Task) -> [(&'static str, Proposal); 5] {
         right: task.right,
         // Merge before injecting worker faults so coverage can fail independently.
         artifact: [task.left[0], task.left[1], task.right[1]],
-        claimed_revision: Some(1),
+        claimed_revision: Some(REVISION),
     };
     let mut conflict = complete;
     conflict.right[0] = "other";
@@ -145,11 +137,11 @@ enum Decision {
 fn verify(seed: u32, p: Proposal) -> Score {
     let key = reviewed(seed);
     let receipt = Review {
-        revision: 1,
+        revision: REVISION,
         digest: hash(key.join("\n")),
     };
     let artifact = review_coverage(&Input {
-        final_revision: 1,
+        final_revision: REVISION,
         final_text: &p.artifact.join("\n"),
         review: Some(&receipt),
     });
@@ -162,13 +154,7 @@ fn verify(seed: u32, p: Proposal) -> Score {
     .into_iter()
     .filter(|ok| *ok)
     .count();
-    let decision = decide(
-        p.claimed_revision,
-        receipt.revision,
-        overlap_agrees,
-        covered,
-        artifact,
-    );
+    let decision = decide(p.claimed_revision, overlap_agrees, covered, artifact);
     Score {
         covered,
         overlap_agrees,
@@ -177,16 +163,10 @@ fn verify(seed: u32, p: Proposal) -> Score {
     }
 }
 
-fn decide(
-    claim: Option<u32>,
-    revision: u32,
-    agrees: bool,
-    covered: usize,
-    artifact: Coverage,
-) -> Decision {
+fn decide(claim: Option<u32>, agrees: bool, covered: usize, artifact: Coverage) -> Decision {
     match (claim, agrees, covered, artifact) {
         (None, ..) => Decision::Unverified("stopped without completion"),
-        (Some(id), ..) if id != revision => Decision::Rejected("wrong revision"),
+        (Some(id), ..) if id != REVISION => Decision::Rejected("wrong revision"),
         (_, false, ..) => Decision::Rejected("conflicting shared field"),
         (_, _, 3, Coverage::Covered) => Decision::Passed,
         (_, _, 3, _) => Decision::Rejected("final digest differs"),
@@ -237,7 +217,7 @@ impl Trace {
 impl Task {
     fn write_header(&self, out: &mut String) {
         let input = format!(
-            "{} Write fields AB, then BC, then submit ABC at revision 1 or stop.",
+            "{} Write fields AB, then BC, then submit ABC at revision {REVISION} or stop.",
             self.prompt
         );
         let fixture = format!(
