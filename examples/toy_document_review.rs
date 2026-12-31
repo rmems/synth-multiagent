@@ -216,3 +216,24 @@ mod tests {
         }
     }
 }
+
+#[test]
+fn changed_revision_cannot_mask_changed_content() {
+    let review = review_receipt();
+    let case = Case {
+        id: "both-changed",
+        input: Input {
+            final_revision: 2,
+            final_text: EDITED,
+            review: Some(&review),
+        },
+        claimed_revision: Some(2),
+    };
+    assert_eq!(
+        verify(&case),
+        (
+            Coverage::ContentMismatch,
+            Decision::Rejected("reviewed digest differs")
+        )
+    );
+}

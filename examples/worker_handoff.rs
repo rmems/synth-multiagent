@@ -2,6 +2,8 @@
 mod review;
 use review::{hash, review_coverage, Coverage, Input, Review};
 
+use std::fmt::Write;
+
 type Fields = [&'static str; 3];
 
 struct Task {
@@ -12,34 +14,63 @@ struct Task {
     // Two independently authored responses covering AB and BC.
     left: [&'static str; 2],
     right: [&'static str; 2],
-    submitted: Fields,
 }
 
+impl Task {
+    const fn new(
+        family: &'static str,
+        split: &'static str,
+        seed: u32,
+        prompt: &'static str,
+        left: [&'static str; 2],
+        right: [&'static str; 2],
+    ) -> Self {
+        Self {
+            family,
+            split,
+            seed,
+            prompt,
+            left,
+            right,
+        }
+    }
+}
+
+const NOTICE: &str = "notice-index/v1";
+const STOCK: &str = "stock-balance/v1";
 const TASKS: [Task; 4] = [
-    Task {
-        family: "notice-index/v1", split: "development", seed: 11,
-        prompt: "Extract event, room, weekday from: On Monday, Poetry meets in Cedar.",
-        left: ["Poetry", "Cedar"], right: ["Cedar", "Monday"],
-        submitted: ["Poetry", "Cedar", "Monday"],
-    },
-    Task {
-        family: "notice-index/v1", split: "held-out", seed: 17,
-        prompt: "Extract event, room, weekday from: Birch hosts Chess every Friday.",
-        left: ["Chess", "Birch"], right: ["Birch", "Friday"],
-        submitted: ["Chess", "Birch", "Friday"],
-    },
-    Task {
-        family: "stock-balance/v1", split: "development", seed: 23,
-        prompt: "Return closing counts for pens, pads, clips in order. Opening 7,4,9. Changes +2,-3,+5.",
-        left: ["9", "1"], right: ["1", "14"],
-        submitted: ["9", "1", "14"],
-    },
-    Task {
-        family: "stock-balance/v1", split: "held-out", seed: 29,
-        prompt: "Return closing counts for cups, bowls, plates in order. Opening 12,6,8. Changes -4,+7,-2.",
-        left: ["8", "13"], right: ["13", "6"],
-        submitted: ["8", "13", "6"],
-    },
+    Task::new(
+        NOTICE,
+        "development",
+        11,
+        "Extract event, room, weekday from: On Monday, Poetry meets in Cedar.",
+        ["Poetry", "Cedar"],
+        ["Cedar", "Monday"],
+    ),
+    Task::new(
+        NOTICE,
+        "held-out",
+        17,
+        "Extract event, room, weekday from: Birch hosts Chess every Friday.",
+        ["Chess", "Birch"],
+        ["Birch", "Friday"],
+    ),
+    Task::new(
+        STOCK,
+        "development",
+        23,
+        "Return closing counts for pens, pads, clips in order. Opening 7,4,9. Changes +2,-3,+5.",
+        ["9", "1"],
+        ["1", "14"],
+    ),
+    Task::new(
+        STOCK,
+        "held-out",
+        29,
+        "Return closing counts for cups, bowls, plates in order. Opening 12,6,8. Changes -4,+7,-2.",
+        ["8", "13"],
+        ["13", "6"],
+    ),
 ];
 
 // Private reviewed snapshots. Never used to construct a prompt or response.
@@ -71,7 +102,8 @@ fn proposals(task: &Task) -> [(&'static str, Proposal); 5] {
     let complete = Proposal {
         left: task.left,
         right: task.right,
-        artifact: task.submitted,
+        // Merge before injecting worker faults so coverage can fail independently.
+        artifact: [task.left[0], task.left[1], task.right[1]],
         claimed_revision: Some(1),
     };
     let mut conflict = complete;
@@ -130,19 +162,35 @@ fn verify(seed: u32, p: Proposal) -> Score {
     .into_iter()
     .filter(|ok| *ok)
     .count();
-    let decision = match p.claimed_revision {
-        None => Decision::Unverified("stopped without completion"),
-        Some(id) if id != receipt.revision => Decision::Rejected("wrong revision"),
-        Some(_) if !overlap_agrees => Decision::Rejected("conflicting shared field"),
-        Some(_) if covered != 3 => Decision::Rejected("missing or incorrect worker output"),
-        Some(_) if artifact != Coverage::Covered => Decision::Rejected("final digest differs"),
-        Some(_) => Decision::Passed,
-    };
+    let decision = decide(
+        p.claimed_revision,
+        receipt.revision,
+        overlap_agrees,
+        covered,
+        artifact,
+    );
     Score {
         covered,
         overlap_agrees,
         artifact,
         decision,
+    }
+}
+
+fn decide(
+    claim: Option<u32>,
+    revision: u32,
+    agrees: bool,
+    covered: usize,
+    artifact: Coverage,
+) -> Decision {
+    match (claim, agrees, covered, artifact) {
+        (None, ..) => Decision::Unverified("stopped without completion"),
+        (Some(id), ..) if id != revision => Decision::Rejected("wrong revision"),
+        (_, false, ..) => Decision::Rejected("conflicting shared field"),
+        (_, _, 3, Coverage::Covered) => Decision::Passed,
+        (_, _, 3, _) => Decision::Rejected("final digest differs"),
+        _ => Decision::Rejected("missing or incorrect worker output"),
     }
 }
 
@@ -186,54 +234,67 @@ impl Trace {
     }
 }
 
-fn replay() -> String {
-    use std::fmt::Write;
-    let mut out = String::from("source=rmems/synth-multiagent source_base=c71e636599a5a1e5352440f75f3bfca21d668c46 environment=worker-handoff/v1 rights=README.md#worker-fixture-rights simulated=true model=none\n");
-    for task in &TASKS {
+impl Task {
+    fn write_header(&self, out: &mut String) {
         let input = format!(
             "{} Write fields AB, then BC, then submit ABC at revision 1 or stop.",
-            task.prompt
+            self.prompt
         );
         let fixture = format!(
             "{}:{}:{}:{input}:{:?}:{:?}",
-            task.family,
-            task.split,
-            task.seed,
-            proposals(task),
-            reviewed(task.seed)
+            self.family,
+            self.split,
+            self.seed,
+            proposals(self),
+            reviewed(self.seed)
         );
         writeln!(
             out,
             "family={} split={} seed={} fixture_sha256={} input_sha256={} input={input:?}",
-            task.family,
-            task.split,
-            task.seed,
+            self.family,
+            self.split,
+            self.seed,
             hash(fixture),
             hash(&input)
         )
         .unwrap();
-        for mode in [Mode::Single, Mode::Coordinated] {
-            let mut counts = [0; 3];
-            for (case, p) in proposals(task) {
-                let trace = Trace::simulate(mode, p);
-                let score = trace.check(task.seed, mode);
-                counts[match score.decision {
-                    Decision::Passed => 0,
-                    Decision::Rejected(_) => 1,
-                    Decision::Unverified(_) => 2,
-                }] += 1;
-                let actions = trace.actions();
-                let output = actions.join(" ");
-                let evidence = format!("{score:?}");
-                writeln!(out,"mode={mode:?} case={case} actions={} output_sha256={} evidence_sha256={} output={output:?} evidence={evidence:?}",actions.len(),hash(&output),hash(&evidence)).unwrap();
+    }
+
+    fn replay_mode(&self, mode: Mode, out: &mut String) {
+        let mut passed = 0;
+        let mut rejected = 0;
+        let mut unverified = 0;
+        for (case, proposal) in proposals(self) {
+            let trace = Trace::simulate(mode, proposal);
+            let score = trace.check(self.seed, mode);
+            match score.decision {
+                Decision::Passed => passed += 1,
+                Decision::Rejected(_) => rejected += 1,
+                Decision::Unverified(_) => unverified += 1,
             }
+            let actions = trace.actions();
+            let output = actions.join(" ");
+            let evidence = format!("{score:?}");
             writeln!(
                 out,
-                "mode={mode:?} passed={} rejected={} unverified={}",
-                counts[0], counts[1], counts[2]
-            )
-            .unwrap();
+                "mode={mode:?} case={case} actions={} output_sha256={} evidence_sha256={} output={output:?} evidence={evidence:?}",
+                actions.len(), hash(&output), hash(&evidence)
+            ).unwrap();
         }
+        writeln!(
+            out,
+            "mode={mode:?} passed={passed} rejected={rejected} unverified={unverified}"
+        )
+        .unwrap();
+    }
+}
+
+fn replay() -> String {
+    let mut out = String::from("source=rmems/synth-multiagent source_base=c71e636599a5a1e5352440f75f3bfca21d668c46 environment=worker-handoff/v1 rights=README.md#worker-fixture-rights simulated=true model=none\n");
+    for task in &TASKS {
+        task.write_header(&mut out);
+        task.replay_mode(Mode::Single, &mut out);
+        task.replay_mode(Mode::Coordinated, &mut out);
     }
     out
 }
